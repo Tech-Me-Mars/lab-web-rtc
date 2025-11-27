@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WebRTC Quick Test</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 20px;
+        background: #1a1a1a;
+        color: white;
+      }
+      .container {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+      }
+      .device {
+        border: 2px solid #333;
+        padding: 20px;
+        border-radius: 10px;
+        background: #2a2a2a;
+      }
+      video {
+        width: 100%;
+        max-width: 400px;
+        background: black;
+        border-radius: 5px;
+        margin: 10px 0;
+      }
+      button {
+        background: #0066cc;
+        color: white;
+        border: none;
+        padding: 10px 20px;
+        margin: 5px;
+        border-radius: 5px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: #0052a3;
+      }
+      button:disabled {
+        background: #555;
+        cursor: not-allowed;
+      }
+      .log {
+        background: #000;
+        padding: 10px;
+        border-radius: 5px;
+        max-height: 200px;
+        overflow-y: auto;
+        font-size: 12px;
+        font-family: "Courier New", monospace;
+        margin-top: 10px;
+      }
+      .log div {
+        margin: 2px 0;
+      }
+      .status {
+        padding: 10px;
+        margin: 10px 0;
+        border-radius: 5px;
+      }
+      .status.pending {
+        background: #555;
+      }
+      .status.success {
+        background: #0a0;
+      }
+      .status.error {
+        background: #a00;
+      }
+      h1 {
+        text-align: center;
+        margin-bottom: 30px;
+      }
+      h2 {
+        color: #4caf50;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>🧪 WebRTC Local Test (Simulates 2 Devices)</h1>
+
+    <div class="container">
+      <!-- Device 1 -->
+      <div class="device">
+        <h2>Device 1 (First User)</h2>
+        <button id="device1-start">Start Device 1</button>
+        <button id="device1-call" disabled>Create Offer</button>
+        <div class="status pending" id="device1-status">Not started</div>
+
+        <h3>Local Video</h3>
+        <video id="device1-local" autoplay muted playsinline></video>
+
+        <h3>Remote Video</h3>
+        <video id="device1-remote" autoplay playsinline></video>
+
+        <div class="log" id="device1-log"></div>
+      </div>
+
+      <!-- Device 2 -->
+      <div class="device">
+        <h2>Device 2 (Second User)</h2>
+        <button id="device2-start">Start Device 2</button>
+        <div class="status pending" id="device2-status">Not started</div>
+
+        <h3>Local Video</h3>
+        <video id="device2-local" autoplay muted playsinline></video>
+
+        <h3>Remote Video</h3>
+        <video id="device2-remote" autoplay playsinline></video>
+
+        <div class="log" id="device2-log"></div>
+      </div>
+    </div>
+
+    <script>
+      // Simulated signaling (in real app, this is WebSocket)
+      const signaling = {
+        device1Peer: null,
+        device2Peer: null,
+
+        send(from, to, message) {
+          console.log(`Signaling: ${from} → ${to}:`, message.type);
+          setTimeout(() => {
+            if (to === "device2" && this.device2Peer) {
+              this.device2Peer.handleSignal(message);
+            } else if (to === "device1" && this.device1Peer) {
+              this.device1Peer.handleSignal(message);
+            }
+          }, 10); // Simulate network delay
+        },
+      };
+
+      class PeerDevice {
+        constructor(name, localVideoId, remoteVideoId, logId, statusId) {
+          this.name = name;
+          this.localVideo = document.getElementById(localVideoId);
+          this.remoteVideo = document.getElementById(remoteVideoId);
+          this.logEl = document.getElementById(logId);
+          this.statusEl = document.getElementById(statusId);
+          this.pc = null;
+          this.localStream = null;
+          this.iceCandidateQueue = [];
+        }
+
+        log(message, emoji = "ℹ️") {
+          const time = new Date().toLocaleTimeString();
+          this.logEl.innerHTML += `<div>${emoji} [${time}] ${message}</div>`;
+          this.logEl.scrollTop = this.logEl.scrollHeight;
+          console.log(`[${this.name}]`, message);
+        }
+
+        setStatus(message, type = "pending") {
+          this.statusEl.textContent = message;
+          this.statusEl.className = `status ${type}`;
+        }
+
+        async start() {
+          try {
+            this.log("Getting user media...", "📷");
+            this.setStatus("Getting camera/mic...");
+
+            this.localStream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: true,
+            });
+
+            this.localVideo.srcObject = this.localStream;
+            this.log(
+              `Got media: ${this.localStream.getTracks().length} tracks`,
+              "✅"
+            );
+
+            // Create peer connection
+            this.pc = new RTCPeerConnection({
+              iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+            });
+
+            // ✅ THE FIX: Add tracks IMMEDIATELY
+            this.log("Adding tracks to peer connection...", "➕");
+            this.localStream.getTracks().forEach((track) => {
+              this.pc.addTrack(track, this.localStream);
+              this.log(`Added ${track.kind} track`, "➕");
+            });
+
+            const senders = this.pc.getSenders().length;
+            this.log(`Peer connection has ${senders} senders`, "📊");
+
+            // Setup event handlers
+            this.pc.onicecandidate = (event) => {
+              if (event.candidate) {
+                const type = event.candidate.candidate.includes("host")
+                  ? "host"
+                  : event.candidate.candidate.includes("srflx")
+                  ? "srflx"
+                  : "relay";
+                this.log(`ICE candidate: ${type}`, "🧊");
+
+                const target = this.name === "device1" ? "device2" : "device1";
+                signaling.send(this.name, target, {
+                  type: "ice-candidate",
+                  candidate: event.candidate.toJSON(),
+                });
+              }
+            };
+
+            this.pc.ontrack = (event) => {
+              this.log(`Received ${event.track.kind} track`, "🎥");
+              this.remoteVideo.srcObject = event.streams[0];
+              this.setStatus("Connected! 🎉", "success");
+            };
+
+            this.pc.oniceconnectionstatechange = () => {
+              const state = this.pc.iceConnectionState;
+              this.log(`ICE state: ${state}`, "🧊");
+              if (state === "connected") {
+                this.log("ICE CONNECTED!", "✅");
+              }
+            };
+
+            this.pc.onconnectionstatechange = () => {
+              const state = this.pc.connectionState;
+              this.log(`Peer state: ${state}`, "🔌");
+              if (state === "connected") {
+                this.setStatus("Connected! Streaming...", "success");
+              }
+            };
+
+            this.setStatus("Ready to connect", "success");
+            return true;
+          } catch (error) {
+            this.log(`Error: ${error.message}`, "❌");
+            this.setStatus("Failed", "error");
+            return false;
+          }
+        }
+
+        async createOffer() {
+          if (!this.pc) return;
+
+          try {
+            this.log("Creating offer...", "📨");
+            this.setStatus("Creating offer...");
+
+            const offer = await this.pc.createOffer({
+              offerToReceiveVideo: true,
+              offerToReceiveAudio: true,
+            });
+
+            await this.pc.setLocalDescription(offer);
+
+            const hasVideo = offer.sdp.includes("m=video");
+            const hasAudio = offer.sdp.includes("m=audio");
+            this.log(
+              `Offer created (video: ${hasVideo}, audio: ${hasAudio})`,
+              "📨"
+            );
+
+            const target = this.name === "device1" ? "device2" : "device1";
+            signaling.send(this.name, target, {
+              type: "offer",
+              sdp: offer,
+            });
+          } catch (error) {
+            this.log(`Offer error: ${error.message}`, "❌");
+          }
+        }
+
+        async handleSignal(message) {
+          try {
+            switch (message.type) {
+              case "offer":
+                this.log("Received offer", "📥");
+                await this.pc.setRemoteDescription(
+                  new RTCSessionDescription(message.sdp)
+                );
+
+                // Process queued ICE candidates
+                while (this.iceCandidateQueue.length > 0) {
+                  const candidate = this.iceCandidateQueue.shift();
+                  await this.pc.addIceCandidate(new RTCIceCandidate(candidate));
+                }
+
+                const answer = await this.pc.createAnswer();
+                await this.pc.setLocalDescription(answer);
+
+                this.log("Sending answer", "📨");
+                const target = this.name === "device1" ? "device2" : "device1";
+                signaling.send(this.name, target, {
+                  type: "answer",
+                  sdp: answer,
+                });
+                break;
+
+              case "answer":
+                this.log("Received answer", "📥");
+                await this.pc.setRemoteDescription(
+                  new RTCSessionDescription(message.sdp)
+                );
+
+                // Process queued ICE candidates
+                while (this.iceCandidateQueue.length > 0) {
+                  const candidate = this.iceCandidateQueue.shift();
+                  await this.pc.addIceCandidate(new RTCIceCandidate(candidate));
+                }
+                break;
+
+              case "ice-candidate":
+                if (this.pc.remoteDescription) {
+                  await this.pc.addIceCandidate(
+                    new RTCIceCandidate(message.candidate)
+                  );
+                } else {
+                  this.iceCandidateQueue.push(message.candidate);
+                  this.log("Queued ICE candidate", "⏸️");
+                }
+                break;
+            }
+          } catch (error) {
+            this.log(`Signal error: ${error.message}`, "❌");
+          }
+        }
+      }
+
+      // Initialize devices
+      const device1 = new PeerDevice(
+        "device1",
+        "device1-local",
+        "device1-remote",
+        "device1-log",
+        "device1-status"
+      );
+      const device2 = new PeerDevice(
+        "device2",
+        "device2-local",
+        "device2-remote",
+        "device2-log",
+        "device2-status"
+      );
+
+      signaling.device1Peer = device1;
+      signaling.device2Peer = device2;
+
+      // Button handlers
+      document.getElementById("device1-start").onclick = async () => {
+        const success = await device1.start();
+        if (success) {
+          document.getElementById("device1-call").disabled = false;
+        }
+      };
+
+      document.getElementById("device1-call").onclick = () => {
+        device1.createOffer();
+      };
+
+      document.getElementById("device2-start").onclick = async () => {
+        await device2.start();
+      };
+    </script>
+  </body>
+</html>

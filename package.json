@@ -1,0 +1,23 @@
+{
+  "name": "nuxt-liff-labs",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "generate": "nuxt generate",
+    "preview": "nuxt preview",
+    "postinstall": "nuxt prepare"
+  },
+  "dependencies": {
+    "nuxt": "^4.2.1",
+    "@line/liff": "^2.24.0"
+  },
+  "devDependencies": {
+    "@nuxtjs/tailwindcss": "^6.12.0",
+    "@types/node": "^20.14.0",
+    "typescript": "^5.5.0",
+    "vue-tsc": "^2.0.0"
+  }
+}
